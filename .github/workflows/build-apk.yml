@@ -32,6 +32,11 @@ jobs:
           cmdline-tools-version: '11076708'
           accept-android-sdk-licenses: true
 
+      - name: Install Android SDK Platforms and Build-Tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
       - name: Download sherpa-onnx AAR and ONNX Models
         working-directory: extracted/MalaySTT
         run: |
