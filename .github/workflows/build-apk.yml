@@ -17,6 +17,7 @@ jobs:
 
       - name: Extract Android project
         run: |
+          set -euo pipefail
           unzip -o MalaySTT-Android-Project.zip -d extracted
           ls -la extracted/MalaySTT
 
@@ -28,15 +29,14 @@ jobs:
 
       - name: Configure Android SDK
         run: |
+          set -euo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
 
           SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-
           if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$SDK/cmdline-tools" \
-              -type f -name sdkmanager 2>/dev/null | head -n 1)
+            SDKMANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1 || true)
           fi
 
           if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
@@ -44,7 +44,9 @@ jobs:
             exit 1
           fi
 
+          set +o pipefail
           yes | "$SDKMANAGER" --licenses > /dev/null || true
+          set -o pipefail
 
           "$SDKMANAGER" \
             "platform-tools" \
@@ -55,42 +57,44 @@ jobs:
         working-directory: extracted/MalaySTT
         run: |
           set -euo pipefail
-
           mkdir -p app/libs
 
-          RELEASE_JSON=$(curl -fsSL \
-            https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest)
-
-          AAR_URL=$(echo "$RELEASE_JSON" | python3 -c '
-          import json,sys
-          data=json.load(sys.stdin)
-          urls=[
-              a["browser_download_url"]
-              for a in data.get("assets",[])
-              if a["name"].endswith(".aar")
-          ]
-          print(urls[0] if urls else "")
-          ')
+          AAR_URL=$(curl -fsSL --retry 3 "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=15" | python3 -c '
+import json, sys
+releases = json.load(sys.stdin)
+for rel in releases:
+    for a in rel.get("assets", []):
+        name = a.get("name", "")
+        if name.endswith(".aar") and "android" in name.lower():
+            print(a["browser_download_url"])
+            sys.exit(0)
+for rel in releases:
+    for a in rel.get("assets", []):
+        if a.get("name", "").endswith(".aar"):
+            print(a["browser_download_url"])
+            sys.exit(0)
+')
 
           if [ -z "$AAR_URL" ]; then
-            echo "No AAR found in latest release"
+            echo "No .aar asset found in the last 15 sherpa-onnx releases."
+            curl -fsSL --retry 3 "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=5" | python3 -c '
+import json, sys
+for rel in json.load(sys.stdin):
+    print(rel.get("tag_name"), [a.get("name") for a in rel.get("assets", [])])
+'
             exit 1
           fi
 
-          curl -fL --retry 3 \
-            "$AAR_URL" \
-            -o "app/libs/$(basename "$AAR_URL")"
-
+          echo "Downloading AAR from: $AAR_URL"
+          curl -fL --retry 3 "$AAR_URL" -o "app/libs/$(basename "$AAR_URL")"
           ls -lh app/libs
 
       - name: Download ONNX models
         working-directory: extracted/MalaySTT
         run: |
           set -euo pipefail
-
-          mkdir -p app/src/main/assets/models
-
           MODEL_DIR="app/src/main/assets/models"
+          mkdir -p "$MODEL_DIR"
 
           HF_BASE="https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/resolve/main"
 
@@ -114,12 +118,14 @@ jobs:
       - name: Initialize Gradle Wrapper
         working-directory: extracted/MalaySTT
         run: |
+          set -euo pipefail
           gradle wrapper --gradle-version 8.9
           chmod +x gradlew
 
       - name: Build Debug APK
         working-directory: extracted/MalaySTT
         run: |
+          set -euo pipefail
           ./gradlew assembleDebug \
             --no-daemon \
             --stacktrace
