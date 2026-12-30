@@ -1,0 +1,70 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip MalaySTT-Android-Project.zip
+        run: |
+          unzip -o MalaySTT-Android-Project.zip -d extracted
+          ls -la extracted/MalaySTT
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Download sherpa-onnx AAR and ONNX Models
+        working-directory: extracted/MalaySTT
+        run: |
+          mkdir -p app/libs
+          mkdir -p app/src/main/assets/models
+
+          # 1. Fetch latest sherpa-onnx Android AAR
+          LATEST_AAR_URL=$(curl -s https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest | grep "browser_download_url.*\.aar"" | head -n 1 | cut -d '"' -f 4)
+          echo "Downloading AAR from: $LATEST_AAR_URL"
+          curl -L "$LATEST_AAR_URL" -o "app/libs/$(basename "$LATEST_AAR_URL")"
+
+          # 2. Fetch Silero VAD model
+          curl -L "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" -o "app/src/main/assets/models/silero_vad.onnx"
+
+          # 3. Fetch Scicom-intl/Tiny-Malaysian-STT-Transducer artifacts
+          HF_BASE="https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/resolve/main"
+          curl -L "$HF_BASE/encoder.int8.onnx" -o "app/src/main/assets/models/encoder.int8.onnx"
+          curl -L "$HF_BASE/decoder.int8.onnx" -o "app/src/main/assets/models/decoder.int8.onnx"
+          curl -L "$HF_BASE/joiner.int8.onnx" -o "app/src/main/assets/models/joiner.int8.onnx"
+          curl -L "$HF_BASE/tokens.txt" -o "app/src/main/assets/models/tokens.txt"
+
+          ls -lh app/libs/ app/src/main/assets/models/
+
+      - name: Initialize Gradle Wrapper
+        working-directory: extracted/MalaySTT
+        run: |
+          gradle wrapper --gradle-version 8.9
+          chmod +x gradlew
+
+      - name: Build Debug APK
+        working-directory: extracted/MalaySTT
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MalaySTT-debug-apk
+          path: extracted/MalaySTT/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
