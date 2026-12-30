@@ -10,6 +10,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -19,9 +20,10 @@ jobs:
         run: |
           set -euo pipefail
           unzip -o MalaySTT-Android-Project.zip -d extracted
+          test -f extracted/MalaySTT/app/build.gradle.kts
           ls -la extracted/MalaySTT
 
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -30,69 +32,88 @@ jobs:
       - name: Configure Android SDK
         run: |
           set -euo pipefail
+
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
 
           SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+
           if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1 || true)
+            SDKMANAGER=$(find "$SDK/cmdline-tools" \
+              -type f -name sdkmanager \
+              2>/dev/null | head -n 1 || true)
           fi
 
-          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-            echo "Android sdkmanager not found"
-            exit 1
-          fi
+          test -n "$SDKMANAGER"
+          test -x "$SDKMANAGER"
 
-          set +o pipefail
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          set -o pipefail
 
           "$SDKMANAGER" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Download sherpa-onnx AAR
-        working-directory: extracted/MalaySTT
+      - name: Build sherpa-onnx Android AAR
         run: |
           set -euo pipefail
-          mkdir -p app/libs
 
-          AAR_URL=$(curl -fsSL --retry 3 "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=15" | python3 -c '
-import json, sys
-releases = json.load(sys.stdin)
-for rel in releases:
-    for a in rel.get("assets", []):
-        name = a.get("name", "")
-        if name.endswith(".aar") and "android" in name.lower():
-            print(a["browser_download_url"])
-            sys.exit(0)
-for rel in releases:
-    for a in rel.get("assets", []):
-        if a.get("name", "").endswith(".aar"):
-            print(a["browser_download_url"])
-            sys.exit(0)
-')
+          VERSION="v1.12.1"
 
-          if [ -z "$AAR_URL" ]; then
-            echo "No .aar asset found in the last 15 sherpa-onnx releases."
-            curl -fsSL --retry 3 "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=5" | python3 -c '
-import json, sys
-for rel in json.load(sys.stdin):
-    print(rel.get("tag_name"), [a.get("name") for a in rel.get("assets", [])])
-'
-            exit 1
-          fi
+          git clone --depth 1 \
+            --branch "$VERSION" \
+            https://github.com/k2-fsa/sherpa-onnx.git \
+            sherpa-source
 
-          echo "Downloading AAR from: $AAR_URL"
-          curl -fL --retry 3 "$AAR_URL" -o "app/libs/$(basename "$AAR_URL")"
-          ls -lh app/libs
+          curl -fL --retry 3 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/$VERSION/sherpa-onnx-$VERSION-android.tar.bz2" \
+            -o sherpa-android.tar.bz2
+
+          mkdir -p sherpa-native
+          tar -xjf sherpa-android.tar.bz2 -C sherpa-native
+
+          AAR_PROJECT="sherpa-source/android/SherpaOnnxAar"
+          JNI_DIR="$AAR_PROJECT/sherpa_onnx/src/main/jniLibs"
+
+          mkdir -p "$JNI_DIR"
+
+          for ABI in arm64-v8a armeabi-v7a x86 x86_64
+          do
+            SOURCE=$(find sherpa-native \
+              -type d -path "*/jniLibs/$ABI" \
+              -print -quit)
+
+            if [ -n "$SOURCE" ]; then
+              mkdir -p "$JNI_DIR/$ABI"
+              cp -a "$SOURCE/." "$JNI_DIR/$ABI/"
+            fi
+          done
+
+          test -d "$JNI_DIR/arm64-v8a"
+
+          cd "$AAR_PROJECT"
+          chmod +x gradlew
+
+          ./gradlew :sherpa_onnx:assembleRelease \
+            --no-daemon \
+            --stacktrace
+
+          AAR="sherpa_onnx/build/outputs/aar/sherpa_onnx-release.aar"
+
+          test -s "$AAR"
+
+          mkdir -p "$GITHUB_WORKSPACE/extracted/MalaySTT/app/libs"
+
+          cp "$AAR" \
+            "$GITHUB_WORKSPACE/extracted/MalaySTT/app/libs/sherpa-onnx.aar"
 
       - name: Download ONNX models
         working-directory: extracted/MalaySTT
         run: |
           set -euo pipefail
+
           MODEL_DIR="app/src/main/assets/models"
           mkdir -p "$MODEL_DIR"
 
@@ -119,18 +140,24 @@ for rel in json.load(sys.stdin):
         working-directory: extracted/MalaySTT
         run: |
           set -euo pipefail
-          gradle wrapper --gradle-version 8.9
+
+          if [ ! -f gradlew ]; then
+            gradle wrapper --gradle-version 8.9
+          fi
+
           chmod +x gradlew
 
       - name: Build Debug APK
         working-directory: extracted/MalaySTT
         run: |
           set -euo pipefail
+
           ./gradlew assembleDebug \
             --no-daemon \
             --stacktrace
 
       - name: Upload Debug APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: MalaySTT-debug-apk
