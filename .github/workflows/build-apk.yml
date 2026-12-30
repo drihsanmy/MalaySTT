@@ -9,7 +9,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -28,6 +28,9 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '11076708'
+          accept-android-sdk-licenses: true
 
       - name: Download sherpa-onnx AAR and ONNX Models
         working-directory: extracted/MalaySTT
@@ -38,17 +41,17 @@ jobs:
           # 1. Fetch latest sherpa-onnx Android AAR
           LATEST_AAR_URL=$(curl -s https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest | grep "browser_download_url.*\.aar"" | head -n 1 | cut -d '"' -f 4)
           echo "Downloading AAR from: $LATEST_AAR_URL"
-          curl -L "$LATEST_AAR_URL" -o "app/libs/$(basename "$LATEST_AAR_URL")"
+          curl -fL "$LATEST_AAR_URL" -o "app/libs/$(basename "$LATEST_AAR_URL")"
 
           # 2. Fetch Silero VAD model
-          curl -L "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" -o "app/src/main/assets/models/silero_vad.onnx"
+          curl -fL "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" -o "app/src/main/assets/models/silero_vad.onnx"
 
           # 3. Fetch Scicom-intl/Tiny-Malaysian-STT-Transducer artifacts
           HF_BASE="https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/resolve/main"
-          curl -L "$HF_BASE/encoder.int8.onnx" -o "app/src/main/assets/models/encoder.int8.onnx"
-          curl -L "$HF_BASE/decoder.int8.onnx" -o "app/src/main/assets/models/decoder.int8.onnx"
-          curl -L "$HF_BASE/joiner.int8.onnx" -o "app/src/main/assets/models/joiner.int8.onnx"
-          curl -L "$HF_BASE/tokens.txt" -o "app/src/main/assets/models/tokens.txt"
+          curl -fL "$HF_BASE/encoder.int8.onnx" -o "app/src/main/assets/models/encoder.int8.onnx"
+          curl -fL "$HF_BASE/decoder.int8.onnx" -o "app/src/main/assets/models/decoder.int8.onnx"
+          curl -fL "$HF_BASE/joiner.int8.onnx" -o "app/src/main/assets/models/joiner.int8.onnx"
+          curl -fL "$HF_BASE/tokens.txt" -o "app/src/main/assets/models/tokens.txt"
 
           ls -lh app/libs/ app/src/main/assets/models/
 
